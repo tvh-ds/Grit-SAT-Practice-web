@@ -1,12 +1,11 @@
 # Environment and Deployment Rules
-## Staging
-In this project, **staging** means:
-- The code stays in the local working tree and has not been pushed to GitHub.
-- The backend must the Supabase Cloud staging project named `sat-website-staging`.
-- The staging Supabase project reference is `wgkggknyndgaoyazdhdf`.
-- Local frontend and worker processes must connect to that staging Supabase project for integration testing.
-- Do not create or push a Git branch, trigger Cloudflare Pages, or deploy to the main Supabase project when asked to make something work in staging.
-Before changing the staging database or Edge Functions, explicitly verify that the target project reference is `wgkggknyndgaoyazdhdf`.
+## Default Fix Workflow
+For every fix:
+- Create a new Git branch using the `codex/` prefix.
+- Implement and verify the fix, then commit the intended changes.
+- Push the branch to GitHub and merge it into the production branch.
+- Complete the production deployment described below.
+Requests to fix issues authorize this workflow, including pushing, merging, and deploying to production, unless the user explicitly requests a different scope.
 
 ## Production
 In this project, **production** means:
@@ -14,4 +13,4 @@ In this project, **production** means:
 - Deploy the frontend through Cloudflare Pages.
 - Apply migrations and deploy Edge Functions to the main Supabase Cloud project named `sat-practice`.
 - The production Supabase project reference is `ygqndcgpbtmewzkruyuq`.
-Treat any GitHub push, Cloudflare deployment, or change to `ygqndcgpbtmewzkruyuq` as a production deployment. Do not perform a production deployment unless the user explicitly asks for production, publishing, pushing, or going live.
+Treat any GitHub push, Cloudflare deployment, or change to `ygqndcgpbtmewzkruyuq` as a production deployment. Before changing the production database or Edge Functions, explicitly verify that the target project reference is `ygqndcgpbtmewzkruyuq`. Apply migrations and deploy Edge Functions when required by the fix.
