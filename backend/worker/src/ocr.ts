@@ -104,7 +104,7 @@ function toBBox(raw: RawBBox | null | undefined): ParseBBox | null {
 export function tableHtmlToText(html: string): string {
   return html
     .replace(/<\/?(tr|br|li|p|div|h\d|thead|tbody|tfoot)[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<\/?u\s*>|<[^>]+>/gi, tag => /^<\/?u\s*>$/i.test(tag) ? tag.toLowerCase().replace(/\s/g, "") : " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")

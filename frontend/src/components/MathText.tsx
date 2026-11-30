@@ -109,11 +109,18 @@ function renderPlainRichTextChunk(chunk: string, keyPrefix: string): ReactNode[]
 /** Only exact underline markers are interpreted. All other markup remains text. */
 function renderRichTextChunk(chunk: string, keyPrefix: string): ReactNode[] {
   return chunk.split(/<u>([\s\S]*?)<\/u>/g).map((part, index) => {
-    const children = renderPlainRichTextChunk(part, `${keyPrefix}-${index}`);
+    const children = renderMathChunk(part, `${keyPrefix}-${index}`);
     return index % 2 === 1
       ? <span key={`${keyPrefix}-u-${index}`} style={{ textDecoration: "underline" }}>{children}</span>
       : <span key={`${keyPrefix}-plain-${index}`}>{children}</span>;
   });
+}
+
+function renderMathChunk(text: string, keyPrefix: string): ReactNode[] {
+  const segments = text.includes("$") || text.includes("\\") ? splitMathSegments(text) : [{ math: null, text, display: false }];
+  return segments.map((segment, index) => segment.math === null
+    ? <span key={`${keyPrefix}-${index}`}>{renderPlainRichTextChunk(segment.text ?? "", `${keyPrefix}-${index}`)}</span>
+    : <span key={`${keyPrefix}-${index}`} style={segment.display ? { display: "block", margin: "8px 0", overflowX: "auto" } : undefined} dangerouslySetInnerHTML={{ __html: renderMath(segment.math, segment.display) }} />);
 }
 
 /**
@@ -126,25 +133,9 @@ export default function MathText({ text, className, style }: { text: string; cla
     if (!text) return null;
     // Display-level fallback so already-stored escaped blanks render clean.
     const clean = normalizeEscapedBlanksDisplay(text);
-    // Fast path only skips tokenizing when math is impossible; rich text
-    // (line breaks, **bold**) is still rendered below.
-    const segs = clean.includes("$") || clean.includes("\\") ? splitMathSegments(clean) : [{ math: null, text: clean, display: false }];
-    if (segs.every((s) => s.math === null)) {
-      return <>{segs.flatMap((s, i) => renderRichTextChunk(s.text ?? "", `t-${i}`))}</>;
-    }
-    return segs.map((s, i) => {
-      if (s.math === null) return <span key={i}>{renderRichTextChunk(s.text ?? "", `t-${i}`)}</span>;
-      if (s.display) {
-        return (
-          <span
-            key={i}
-            style={{ display: "block", margin: "8px 0", overflowX: "auto" }}
-            dangerouslySetInnerHTML={{ __html: renderMath(s.math, true) }}
-          />
-        );
-      }
-      return <span key={i} dangerouslySetInnerHTML={{ __html: renderMath(s.math, false) }} />;
-    });
+    // Parse source underlines before math/currency so a dollar token cannot
+    // split a pair of source formatting markers across separate chunks.
+    return renderRichTextChunk(clean, "t");
   }, [text]);
   if (!nodes) return <span className={className} style={style}>{text}</span>;
   return <span className={className} style={style}>{nodes}</span>;

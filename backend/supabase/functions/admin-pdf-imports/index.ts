@@ -5,6 +5,7 @@ import { corsHeaders, json, error } from "../_shared/cors.ts";
 import { pdfImportCreateSchema, approveDraftSchema, updateDraftSchema, saveDraftEditorSchema, manualImportDraftCreateSchema, aiFindingDecisionSchema } from "../_shared/validation.ts";
 import { importApprovalWarnings } from "../_shared/importApproval.ts";
 import { approveDraft } from "../_shared/drafts.ts";
+import { missingUnderline } from "../_shared/underlines.ts";
 import { moduleGroup, groupByModuleKey } from "../_shared/modules.ts";
 import { summarizePdfImportReadiness, type ImportReadinessDraft } from "../_shared/importReadiness.ts";
 import { tryCleanupImportedTestStorage } from "../_shared/importStorageCleanup.ts";
@@ -60,7 +61,7 @@ async function loadReviewSummary(svc: ReturnType<typeof serviceClient>, importId
     svc.from("ai_ingestion_review_jobs")
       .select("id,status,model,prompt_version,reviewed_drafts,failed_drafts,estimated_cost_usd,started_at,finished_at,error_category")
       .eq("pdf_import_id", importId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
-    svc.from("draft_questions").select("review_state,status,suggested_answer,has_visual_stimulus,stimulus_crop_status,visual_code,assigned_module_name,question_type,choices:draft_question_choices(id)").eq("pdf_import_id", importId),
+    svc.from("draft_questions").select("review_state,status,prompt,passage_text,suggested_answer,has_visual_stimulus,stimulus_crop_status,visual_code,assigned_module_name,question_type,choices:draft_question_choices(id)").eq("pdf_import_id", importId),
     svc.from("pdf_imports").select("deterministic_review_status,text_quality").eq("id", importId).maybeSingle(),
   ]);
   if (jobErr) throw new HttpError(500, jobErr.message);
@@ -73,7 +74,8 @@ async function loadReviewSummary(svc: ReturnType<typeof serviceClient>, importId
   }
   const drafts = routes ?? [];
   const warnings = importApprovalWarnings(drafts, imp?.deterministic_review_status ?? null, fullTestAssignedCountsError(imp?.text_quality, drafts));
-  return { current_job: job ?? null, state_counts: counts, total_questions: drafts.length, can_approve_import: warnings.length === 0, approval_warnings: warnings };
+  if (drafts.some(row => row.status !== "rejected" && missingUnderline(row.prompt, row.passage_text))) warnings.push("Restore missing source underlines before approving this import.");
+  return { current_job: job ?? null, state_counts: counts, total_questions: drafts.length, missing_underlines: drafts.filter(row => row.status !== "rejected" && missingUnderline(row.prompt, row.passage_text)).length, can_approve_import: warnings.length === 0, approval_warnings: warnings };
 }
 
 const FULL_TEST_MODULE_COUNTS: Record<string, number> = {
@@ -457,6 +459,8 @@ Deno.serve(async (req) => {
 
     if (req.method === "POST" && seg.length === 3 && seg[2] === "publish-bank") {
       if (!isCollegeBoardRwBank(id)) return error("Practice-bank publishing is only available for the existing College Board R&W deck.", 409);
+      const drafts = await loadAllDrafts(svc, id, "id,status,prompt,passage_text");
+      if (drafts.some(draft => draft.status !== "rejected" && missingUnderline(String(draft.prompt ?? ""), typeof draft.passage_text === "string" ? draft.passage_text : null))) return error("Restore missing source underlines before publishing these questions", 422);
       const { data, error: rpcErr } = await svc.rpc("publish_collegeboard_rw_bank", { p_admin_id: ctx.user.id });
       if (rpcErr) return error(rpcErr.message, 409);
       const storage_cleanup = await tryCleanupImportedTestStorage(svc, id);
@@ -467,6 +471,7 @@ Deno.serve(async (req) => {
       if (isCollegeBoardRwBank(id)) return error("Use Publish to Practice Bank for this College Board deck.", 409);
       const body = await req.json().catch(() => ({})) as { acknowledge_warnings?: boolean };
       const summary = await loadReviewSummary(svc, id);
+      if (summary.missing_underlines) return error("Restore missing source underlines before approving this import", 422);
       if (summary.approval_warnings.length && body.acknowledge_warnings !== true) {
         return json({ requires_confirmation: true, warnings: summary.approval_warnings });
       }
@@ -612,6 +617,7 @@ Deno.serve(async (req) => {
 
       const body = await req.json().catch(() => ({})) as { acknowledge_warnings?: boolean };
       const drafts = await loadAllDrafts(svc, id, "*, choices:draft_question_choices(*)");
+      if (drafts.some(draft => missingUnderline(String(draft.prompt ?? ""), typeof draft.passage_text === "string" ? draft.passage_text : null))) return error("Restore missing source underlines before generating this test", 422);
       const warnings = importApprovalWarnings(drafts, imp.deterministic_review_status, fullTestAssignedCountsError(imp.text_quality, drafts));
       if (warnings.length && body.acknowledge_warnings !== true) {
         return error("Confirm the import warnings before generating the test.", 422, warnings);
@@ -861,12 +867,13 @@ Deno.serve(async (req) => {
         if (importGate?.deterministic_review_status === "failed") return error("Questions from a structurally failed import cannot be approved", 409);
         const { data: draft, error: dErr } = await svc
           .from("draft_questions")
-          .select("id, pdf_import_id, has_visual_stimulus, stimulus_crop_status, visual_code, question_id, assigned_module_name, section, review_state")
+          .select("id, pdf_import_id, prompt, passage_text, has_visual_stimulus, stimulus_crop_status, visual_code, question_id, assigned_module_name, section, review_state")
           .eq("id", draftId)
           .eq("pdf_import_id", id)
           .maybeSingle();
         if (dErr) return error(dErr.message, 500);
         if (!draft) return error("Draft not found", 404);
+        if (missingUnderline(draft.prompt, body.passage_text ?? draft.passage_text)) return error("Restore the underlined portion(s) from the original PDF before approving this question", 422);
         if (body.section !== undefined && body.section !== draft.section) {
           return error("Change the assigned module in the question editor to change its section", 422);
         }

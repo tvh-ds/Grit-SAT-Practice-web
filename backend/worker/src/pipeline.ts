@@ -10,6 +10,7 @@ import { parseAnswerKey, answerMap, answerMapGlobal } from "./answerKey";
 import { looksLikeQuestionBank, parseQuestionBank } from "./questionBankParser";
 import { renderPagePng } from "./renderPage";
 import { normalizeText, hasSpacedText } from "./textNormalize";
+import { restoreUnderlines } from "./underlines";
 import { parseFullTest, type ContentScope, type FullTestParseResult } from "./fullTestParser";
 import { evaluateModuleCompleteness, type ModuleCompleteness, type ScraperParseResult } from "./scraperParser";
 import {
@@ -444,7 +445,7 @@ export class Pipeline {
           const fitted = await fitImageForParse(png);
           const out = await parsePageTiled(this.parse, fitted);
           billedParsePages += out.billedPages;
-          const text = out.text.trim().length > 0 ? out.text : (fallbackByPage.get(pn) ?? "");
+          const text = restoreUnderlines(out.text.trim().length > 0 ? out.text : (fallbackByPage.get(pn) ?? ""), fallbackByPage.get(pn) ?? "");
           ocrPages.push({ pageNumber: pn, text });
           if (out.imageCount > 0 || out.tableCount > 0) {
             visualByPage.set(pn, {
@@ -652,6 +653,10 @@ export class Pipeline {
     await this.svc.from("pdf_imports").update({ status: "extracting", error_message: null }).eq("id", importId);
 
     const totalPages = ocrPages.length;
+    if (pdfBytes?.length && ocrPages.some(page => /\bunderlined\b/i.test(page.text))) {
+      const source = new Map((await extractText(pdfBytes.slice())).map(page => [page.pageNumber, page.text]));
+      ocrPages = ocrPages.map(page => ({ ...page, text: restoreUnderlines(page.text, source.get(page.pageNumber) ?? "") }));
+    }
     const warnings: string[] = [`OCR loaded from saved post_ocr text (no Parse calls in this step).`];
     const visualPages = Object.keys(visualByPage).map(Number);
     if (visualPages.length > 0) {
@@ -729,7 +734,7 @@ export class Pipeline {
         const fitted = await fitImageForParse(png);
         const out = await parsePageTiled(this.parse, fitted);
         billedPages += out.billedPages;
-        const text = out.text.trim();
+        const text = restoreUnderlines(out.text.trim(), pages.find(page => page.pageNumber === candidate.page)?.text ?? "");
         if (!text) {
           results.push({
             page: candidate.page,
