@@ -2,6 +2,37 @@ import { describe, expect, it } from "vitest";
 import { looksLikeQuestionBank, parseQuestionBank } from "../src/questionBankParser";
 
 describe("questionBankParser", () => {
+  function parsePassage(lines: string[]) {
+    return parseQuestionBank([{ pageNumber: 1, text: [
+      "Question ID: formatting", "Assessment Test Domain Skill Difficulty",
+      "SAT Reading and Writing Information and Ideas Central Ideas and Details Medium",
+      "Question", ...lines, "Which choice best states the main purpose of the text?",
+      "Answer", "", "A. First", "", "B. Second", "", "C. Third", "", "D. Fourth", "",
+      "Correct Answer: A",
+    ].join("\n") }]);
+  }
+
+  it("preserves poem lines, stanza separators, and an introduction wrapped by the PDF", () => {
+    const lines = [
+      "The following text is adapted from a writer’s 1921", "poem “Evening.”", "",
+      "First verse line,", "Second verse line.", "", "Third verse line.",
+    ];
+    const result = parsePassage(lines);
+    expect(result.errors).toEqual([]);
+    expect(result.questions[0]!.passageText).toBe(lines.join("\n"));
+    expect(result.questions[0]!.choices).toHaveLength(4);
+  });
+
+  it("preserves verse when the introduction identifies the complete poem", () => {
+    const lines = ["The following text is a writer’s 1920 poem “Evening.”", "First line.", "Last line."];
+    expect(parsePassage(lines).questions[0]!.passageText).toBe(lines.join("\n"));
+  });
+
+  it("continues unwrapping prose that discusses poetry", () => {
+    const lines = ["A student reads a poem", "and studies its imagery.", "", "She writes an essay."];
+    expect(parsePassage(lines).questions[0]!.passageText).toBe(lines.filter(Boolean).join(" "));
+  });
+
   it("detects and parses the R&W bank export format", () => {
     const pages = [
       {
