@@ -1,5 +1,6 @@
 import { type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { HttpError } from "./auth.ts";
+import { missingUnderline } from "./underlines.ts";
 
 export interface ApproveDraftOptions {
   section?: string | null;
@@ -46,6 +47,9 @@ export async function approveDraft(
 
   let passageId: string | null = null;
   const passageText = opts.passage_text ?? draft.passage_text;
+  if (missingUnderline(draft.prompt, passageText)) {
+    throw new HttpError(422, "Underline review required: restore the underlined portion(s) from the original PDF before approving");
+  }
   if (passageText) {
     const { data: passage, error: pErr } = await svc
       .from("passages")

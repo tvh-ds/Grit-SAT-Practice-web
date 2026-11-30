@@ -4,6 +4,7 @@ import MathText from "./MathText";
 interface Segment {
   text: string;
   annotations: TextAnnotation[];
+  sourceUnderline?: boolean;
 }
 
 interface MarkRange {
@@ -31,6 +32,14 @@ export function splitAnnotatedText(
   const active = [...legacy, ...(annotations ?? []).filter((item) => item.target === target)];
   const ranges: MarkRange[] = [];
   const boundaries = new Set<number>([0, text.length]);
+  const sourceRanges: Array<{ start: number; end: number }> = [];
+  const sourceTags: Array<{ start: number; end: number }> = [];
+  for (const match of text.matchAll(/<u>([\s\S]*?)<\/u>/g)) {
+    const start = match.index!; const end = start + match[0].length;
+    sourceRanges.push({ start: start + 3, end: end - 4 });
+    sourceTags.push({ start, end: start + 3 }, { start: end - 4, end });
+    [start, start + 3, end - 4, end].forEach(point => boundaries.add(point));
+  }
 
   for (const annotation of active) {
     if (
@@ -68,14 +77,16 @@ export function splitAnnotatedText(
     const start = points[i];
     const end = points[i + 1];
     if (end <= start) continue;
+    if (sourceTags.some(tag => start >= tag.start && end <= tag.end)) continue;
+    const sourceUnderline = sourceRanges.some(range => start >= range.start && end <= range.end);
     const covering = ranges
       .filter((range) => range.start <= start && range.end >= end)
       .map((range) => range.annotation);
     const signature = covering.map((item) => item.id).sort().join("|");
     const previous = segments[segments.length - 1];
     const previousSignature = previous?.annotations.map((item) => item.id).sort().join("|");
-    if (previous && previousSignature === signature) previous.text += text.slice(start, end);
-    else segments.push({ text: text.slice(start, end), annotations: covering });
+    if (previous && previousSignature === signature && Boolean(previous.sourceUnderline) === sourceUnderline) previous.text += text.slice(start, end);
+    else segments.push({ text: text.slice(start, end), annotations: covering, ...(sourceUnderline ? { sourceUnderline: true } : {}) });
   }
   return segments;
 }
@@ -100,7 +111,9 @@ export default function HighlightableText({
   return (
     <span className={wrapperClass} style={style} data-annotation-scope={target}>
       {segments.map((segment, index) => {
-        if (segment.annotations.length === 0) return <MathText key={index} text={segment.text} />;
+        if (segment.annotations.length === 0) return segment.sourceUnderline
+          ? <span key={index} style={{ textDecoration: "underline" }}><MathText text={segment.text} /></span>
+          : <MathText key={index} text={segment.text} />;
         const color = [...segment.annotations].reverse().find((item) => item.color !== "none")?.color;
         const hasUnderline = segment.annotations.some((item) => item.underline);
         const classNames = [
@@ -109,7 +122,7 @@ export default function HighlightableText({
           hasUnderline ? "text-annotation-underline" : "",
         ].filter(Boolean).join(" ");
         return (
-          <mark key={index} className={classNames}>
+          <mark key={index} className={classNames} style={segment.sourceUnderline ? { textDecoration: "underline" } : undefined}>
             <MathText text={segment.text} />
           </mark>
         );

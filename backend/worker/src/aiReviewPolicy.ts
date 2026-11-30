@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
+import { missingUnderline } from "./underlines";
 
-export const RISK_POLICY_VERSION = "ingestion-review-v2";
-export const REVIEW_PROMPT_VERSION = "ingestion-review-v2";
+export const RISK_POLICY_VERSION = "ingestion-review-v3";
+export const REVIEW_PROMPT_VERSION = "ingestion-review-v3";
 export type ReviewState = "complete" | "review" | "failed";
 export type RiskSeverity = "major" | "minor";
 export interface ReviewRisk { code: string; severity: RiskSeverity; message: string }
 export interface RiskDraft {
-  id: string; page_number: number | null; prompt: string; question_type: string | null; suggested_answer: string | null;
+  id: string; page_number: number | null; prompt: string; passage_text?: string | null; question_type: string | null; suggested_answer: string | null;
   section?: string | null; source_question_number?: number | null; source_module_name?: string | null; source_module_position?: number | null; has_visual_stimulus?: boolean | null; visual_code?: string | null;
   stimulus_source_image_path?: string | null; stimulus_crop_status?: string | null;
   parser_metadata?: Record<string, unknown> | null; choices?: Array<{ text?: string | null }> | null;
@@ -72,6 +73,7 @@ export function draftRisks(draft: RiskDraft): ReviewRisk[] {
   }
   if (draft.page_number == null || draft.page_number < 1) add("source_evidence_missing", "major", "No source PDF page is available.");
   if (!draft.prompt.trim() || draft.prompt.trim().length < 8) add("prompt_suspect", "minor", "Prompt is empty or unusually short.");
+  if (missingUnderline(draft.prompt, draft.passage_text)) add("missing_underline", "minor", "The prompt refers to underlined text but the passage lacks the required underline portions. Inspect the original source image; do not infer the span from the answer.");
   if (!draft.suggested_answer?.trim()) add("required_answer_missing", "major", "No safely matched answer is available.");
   if (draft.question_type === "multiple_choice" && ((draft.choices ?? []).length !== 4 || (draft.choices ?? []).some((choice) => !choice.text?.trim()))) add("choice_structure", "minor", "Multiple-choice structure is incomplete or malformed.");
   if (metadata.source_number_origin === "inferred") add("question_number_inferred", "minor", "Question identity was inferred from document order.");

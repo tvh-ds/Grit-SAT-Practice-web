@@ -1,0 +1,35 @@
+{
+  "description": "Visually verified raster source underlines. Quotes preserve stored text spelling; source SHA-256 and page constrain reuse.",
+  "sources": [
+    {
+      "file": "202606asiav1.pdf",
+      "sha256": "4beec59149efce2e71738fddd5a39d08832a39cccd99f271562deb170b6fa360",
+      "page": 2,
+      "quotes": [
+        "Likewise, both inventors exemplified important traits that continue to drive innovation: creative thinking, strong problem-solving skills, and persistence.",
+        "However, studies have found that some consumers connect these prices with lower-quality goods and even see them as misleading---an attempt to make a $7.99 item seem like it costs $7 rather than $8, which is closer to the truth."
+      ]
+    },
+    {
+      "file": "202606asiav1.pdf",
+      "sha256": "4beec59149efce2e71738fddd5a39d08832a39cccd99f271562deb170b6fa360",
+      "page": 3,
+      "quotes": ["LADY VENOM: Nay, but we should make allowance. Lord Arthur is a wit and a poet."]
+    },
+    {
+      "file": "202606asiav1.pdf",
+      "sha256": "4beec59149efce2e71738fddd5a39d08832a39cccd99f271562deb170b6fa360",
+      "page": 12,
+      "quotes": ["though media scholar Jane Feuer observed that concepts borrowed from that discipline often fell short when applied to television's distinctive features."]
+    },
+    {
+      "file": "202606asiav1.pdf",
+      "sha256": "4beec59149efce2e71738fddd5a39d08832a39cccd99f271562deb170b6fa360",
+      "page": 14,
+      "quotes": [
+        "Furthermore, when the assumed cell lifetime was reduced by two-thirds, the LCOE difference increased from 18.8% to 31.3%.",
+        "Many other precontact breeds, such as Canada's Tahltan bear dog, disappeared through interbreeding with dogs brought from Europe."
+      ]
+    }
+  ]
+}

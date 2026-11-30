@@ -213,6 +213,28 @@ describe("Pipeline (Parse 5)", () => {
     expect(result.report?.timingsMs.ocrMs).toBeGreaterThanOrEqual(0);
   });
 
+  it.each(["live", "saved"])("restores source underlines before parsing %s OCR into drafts", async mode => {
+    const marked = "The researchers tested this explanation carefully.";
+    const lines = ["Reading and Writing Module 1", "1", marked, "Later work by an independent team confirmed the result using a larger sample of participants and a different method of analysis.",
+      "Which choice best describes the function of the underlined sentence in the text as a whole?",
+      "A. It introduces evidence.", "B. It explains a flaw.", "C. It states a conclusion.", "D. It supplies context.",
+      "Answer Key", "Reading and Writing Module 1", "1. A"];
+    pdfBuffer = await new Promise<Buffer>(resolve => {
+      const doc = new PDFDocument(); const chunks: Buffer[] = [];
+      doc.on("data", chunk => chunks.push(chunk));
+      doc.on("end", () => resolve(Buffer.concat(chunks)));
+      for (const line of lines) doc.text(line, { underline: line === marked });
+      doc.end();
+    });
+    parseState.text = lines.join("\n"); // OCR lost all source formatting.
+    tables["pdf_imports"] = [{ id: "imp-underline", storage_path: "uploads/u.pdf", original_filename: "u.pdf", status: "uploaded" }];
+    const pipeline = new Pipeline(config);
+    if (mode === "live") await pipeline.processImport("imp-underline");
+    else await pipeline.importSavedOcr("imp-underline", [{ pageNumber: 1, text: parseState.text }], {}, new Uint8Array(pdfBuffer));
+    expect(tables["draft_questions"]?.[0]?.passage_text).toContain(`<u>${marked}</u>`);
+    expect(tables["pdf_import_pages"]?.[0]?.extracted_text).toContain(`<u>${marked}</u>`);
+  });
+
   it("flags only the question owning the visual, not page neighbors", async () => {
     tables["pdf_imports"] = [{ id: "imp-2", storage_path: "uploads/v.pdf", original_filename: "v.pdf", status: "uploaded" }];
     parseState.text = [

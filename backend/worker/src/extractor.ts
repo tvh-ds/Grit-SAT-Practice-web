@@ -1,4 +1,6 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { pdfUnderlineText } from "./pdfUnderlines";
+import { restoreUnderlines } from "./underlines";
 
 export interface PageText {
   pageNumber: number;
@@ -7,7 +9,7 @@ export interface PageText {
 
 /** Extract selectable text from a PDF buffer, one entry per page. */
 export async function extractText(pdfBuffer: Uint8Array): Promise<PageText[]> {
-  const doc = await getDocument({ data: pdfBuffer }).promise;
+  const doc = await getDocument({ data: pdfBuffer.slice() }).promise;
   const pages: PageText[] = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
@@ -19,6 +21,8 @@ export async function extractText(pdfBuffer: Uint8Array): Promise<PageText[]> {
       if (!("str" in item)) continue;
       const y = item.transform[5];
       if (lastY !== null && Math.abs(y - lastY) > 2) {
+        // hasEOL may already have flushed the previous line. Do not invent
+        // an empty stanza separator at every PDF baseline transition.
         if (line) lines.push(line);
         line = "";
       }
@@ -31,6 +35,14 @@ export async function extractText(pdfBuffer: Uint8Array): Promise<PageText[]> {
     }
     if (line) lines.push(line);
     pages.push({ pageNumber: i, text: lines.join("\n") });
+  }
+  await doc.destroy();
+  const candidates = [...new Set(pages.filter(page => /\bunderlined\b/i.test(page.text))
+    .flatMap(page => [page.pageNumber - 1, page.pageNumber, page.pageNumber + 1])
+    .filter(number => number >= 1 && number <= pages.length))];
+  if (candidates.length) {
+    const source = pdfUnderlineText(pdfBuffer, candidates);
+    for (const page of pages) page.text = restoreUnderlines(page.text, source.get(page.pageNumber) ?? "");
   }
   return pages;
 }
