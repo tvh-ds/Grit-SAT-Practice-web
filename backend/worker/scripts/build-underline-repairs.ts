@@ -9,6 +9,8 @@ const decisions = [0, 1, 2].flatMap(i => {
   const file = join(root, `terra-${i}`, "decisions.json");
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
 });
+const overridesFile = join(root, "review-overrides.json");
+const overrides = existsSync(overridesFile) ? JSON.parse(readFileSync(overridesFile, "utf8")) : [];
 const transcripts = [0, 1, 2].flatMap(i => {
   const file = join(root, `terra-${i}`, "passage-repairs.json");
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
@@ -24,11 +26,33 @@ function verifySource(record: any) {
 }
 const rows = audit.rows.map((row: any) => {
   if (row.repaired || !row.missing) return row;
-  const reviews = decisions.filter((d: any) => d.table === row.table && d.id === row.id);
+  const override = overrides.find((d: any) => d.table === row.table && d.id === row.id);
+  const reviews = override ? [override] : decisions.filter((d: any) => d.table === row.table && d.id === row.id);
+  const transcript = transcripts.find((t: any) => t.table === row.table && t.id === row.id && t.status === "verified");
+  if (transcript) {
+    verifySource(transcript);
+    if (transcript.importId !== row.importId || transcript.before !== row.before || typeof transcript.after !== "string" || missingUnderline(row.prompt, transcript.after)) throw new Error(`Invalid source transcription: ${row.id}`);
+    const additionalChanges: Record<string, { before: unknown; after: unknown }> = {};
+    if (transcript.proposedPrompt !== undefined || transcript.proposedPageNumber !== undefined) {
+      if (row.table !== "draft_questions") throw new Error(`Unsupported metadata repair: ${row.id}`);
+      const draft = JSON.parse(readFileSync(join(root, "production-draft_questions.json"), "utf8")).find((d: any) => d.id === row.id);
+      if (transcript.proposedPrompt !== undefined) {
+        if (typeof transcript.proposedPrompt !== "string" || transcript.proposedPrompt.length < 8 || !draft.prompt.endsWith(transcript.proposedPrompt)) throw new Error(`Invalid prompt split: ${row.id}`);
+        additionalChanges.prompt = { before: draft.prompt, after: transcript.proposedPrompt };
+      }
+      if (transcript.proposedPageNumber !== undefined) {
+        if (transcript.proposedPageNumber !== transcript.page) throw new Error(`Invalid source page repair: ${row.id}`);
+        additionalChanges.page_number = { before: draft.page_number, after: transcript.proposedPageNumber };
+        additionalChanges.source_page_number = { before: draft.source_page_number, after: transcript.proposedPageNumber };
+      }
+    }
+    return { ...row, after: transcript.after, repaired: true, additionalChanges, sourceSha256: transcript.sourceSha256, reviewedSourcePage: transcript.page, evidenceMethod: "terra_medium_source_transcription", note: transcript.note, error: null };
+  }
   const verified = reviews.filter((d: any) => d.status === "verified");
   const proposals = verified.map((decision: any) => {
     if (decision.importId !== row.importId || decision.file !== row.file) throw new Error(`Mismatched source identity: ${row.id}`);
     verifySource(decision);
+    if (decision.evidenceFile) verifySource({ ...decision, file: decision.evidenceFile, page: decision.evidencePage, sourceSha256: decision.evidenceSha256 });
     if (!Array.isArray(decision.quotes) || !decision.quotes.length || decision.quotes.some((quote: unknown) => typeof quote !== "string" || !quote.trim() || /<\/?u>/.test(quote))) throw new Error(`Invalid quotes: ${row.id}`);
     let before = row.before;
     if (typeof before !== "string") return null;
@@ -38,16 +62,10 @@ const rows = audit.rows.map((row: any) => {
     const after = restoreUnderlines(before, decision.quotes.map((quote: string) => `<u>${quote}</u>`).join("\n"));
     if (after === before || missingUnderline(row.prompt, after)) return null;
     if (after.replace(/<\/?u>/g, "") !== before.replace(/<\/?u>/g, "")) throw new Error(`Unexpected text edit: ${row.id}`);
-    return { after, sourceSha256: decision.sourceSha256, reviewedSourcePage: decision.page, evidenceMethod: "terra_medium_source_image", note: decision.note };
+    return { after, sourceSha256: decision.sourceSha256, reviewedSourcePage: decision.page, evidenceFile: decision.evidenceFile, evidencePage: decision.evidencePage, evidenceSha256: decision.evidenceSha256, evidenceMethod: "terra_medium_source_image", note: decision.note };
   }).filter(Boolean);
   if (new Set(proposals.map((p: any) => p.after)).size > 1) return { ...row, reviewDecisions: reviews, error: "Conflicting visual review proposals" };
   if (proposals.length) return { ...row, ...proposals[0], repaired: true, error: null };
-  const transcript = transcripts.find((t: any) => t.table === row.table && t.id === row.id && t.status === "verified");
-  if (transcript) {
-    verifySource(transcript);
-    if (transcript.importId !== row.importId || transcript.before !== row.before || typeof transcript.after !== "string" || missingUnderline(row.prompt, transcript.after)) throw new Error(`Invalid source transcription: ${row.id}`);
-    return { ...row, after: transcript.after, repaired: true, sourceSha256: transcript.sourceSha256, reviewedSourcePage: transcript.page, evidenceMethod: "terra_medium_source_transcription", note: transcript.note, error: null };
-  }
   return { ...row, reviewDecisions: reviews, error: reviews.length ? reviews.map((d: any) => `${d.status}: ${d.note}`).join("; ") : "Pending Terra review" };
 });
 const repairs = [...new Map(rows.filter((r: any) => r.repaired).map((r: any) => [`${r.table}:${r.id}`, r])).values()] as any[];
