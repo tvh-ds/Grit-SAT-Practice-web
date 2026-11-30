@@ -19,12 +19,12 @@ export async function extractText(pdfBuffer: Uint8Array): Promise<PageText[]> {
       if (!("str" in item)) continue;
       const y = item.transform[5];
       if (lastY !== null && Math.abs(y - lastY) > 2) {
-        lines.push(line);
+        if (line) lines.push(line);
         line = "";
       }
       line += item.str.replace(/r\s+t/g, "rt").replace(/\u0000/g, "");
       if (typeof item.hasEOL === "boolean" && item.hasEOL) {
-        lines.push(line);
+        if (line) lines.push(line);
         line = "";
       }
       lastY = y;

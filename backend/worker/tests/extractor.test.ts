@@ -15,6 +15,12 @@ function makePdf(lines: string[]): Promise<Buffer> {
 }
 
 describe("extractText", () => {
+  it("does not insert blank lines when hasEOL already flushed a verse line", async () => {
+    const lines = ["First verse line", "Second verse line", "Third verse line"];
+    const pages = await extractText(new Uint8Array(await makePdf(lines)));
+    expect(pages[0]!.text).toBe(lines.join("\n"));
+  });
+
   it("extracts selectable text from a generated PDF", async () => {
     const lines = [
       "Math",

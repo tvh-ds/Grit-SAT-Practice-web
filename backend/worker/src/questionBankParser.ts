@@ -73,7 +73,6 @@ export function parseQuestionBank(pages: Array<{ pageNumber: number; text: strin
     page.text
       .split("\n")
       .map((text) => ({ pageNumber: page.pageNumber, text: text.trim() }))
-      .filter((line) => line.text.length > 0),
   );
 
   const starts: number[] = [];
@@ -119,7 +118,7 @@ function parseBlock(block: NumberedLine[], sourceQuestionNumber: number): BankQu
     }
   }
   const { passageText, prompt } = splitPassageAndPrompt(questionLines, preVisual);
-  const choiceLines = block.slice(answerIdx + 1, keyIdx).map((line) => line.text);
+  const choiceLines = block.slice(answerIdx + 1, keyIdx).map((line) => line.text).filter(Boolean);
   const choices = parseChoices(choiceLines);
   const correctAnswer = block[keyIdx]!.text.match(CORRECT_RE)![1]!.toUpperCase();
   const explanation = parseExplanation(block.slice(keyIdx + 1).map((line) => line.text));
@@ -189,7 +188,13 @@ function splitPassageAndPrompt(lines: string[], isVisual = false): { passageText
   } else {
     passageParts = rail ? [...passageLines, rail] : passageLines;
   }
-  const passage = passageParts.filter((l) => l.trim().length > 0).join(" ").replace(/\s+/g, " ").trim();
+  // PDF wrapping can be unwrapped for prose, but verse lines and blank stanza
+  // separators are content. Match the excerpt introduction, not prose that
+  // merely discusses a poem (or quotation questions with slash-separated verse).
+  const isPoetry = isPoetryExcerpt(passageParts.join("\n"));
+  const passage = isPoetry
+    ? passageParts.join("\n").replace(/[ \t]+/g, " ").trim()
+    : passageParts.filter((l) => l.trim().length > 0).join(" ").replace(/\s+/g, " ").trim();
   const promptLines = [lines[promptStart]!.slice(stemMatchIndex), ...lines.slice(promptStart + 1)];
   const prompt = promptLines
     .filter((l) => l.trim().length > 0)
@@ -200,6 +205,10 @@ function splitPassageAndPrompt(lines: string[], isVisual = false): { passageText
     .replace(/\s+/g, " ")
     .trim();
   return { passageText: passage || null, prompt };
+}
+
+export function isPoetryExcerpt(text: string): boolean {
+  return /^The following text\b[\s\S]{0,500}?\bpoem\b/i.test(text.trim());
 }
 
 function parseChoices(lines: string[]): BankChoice[] {
