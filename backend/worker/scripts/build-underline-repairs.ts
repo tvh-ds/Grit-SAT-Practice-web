@@ -15,10 +15,14 @@ const transcripts = [0, 1, 2].flatMap(i => {
   const file = join(root, `terra-${i}`, "passage-repairs.json");
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
 });
+const reconstructions = [0, 1, 2].flatMap(i => {
+  const file = join(root, `terra-${i}`, "reconstruction-proposals.json");
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+});
 const files = readdirSync(resolve("../../Tests Unparsed"), { recursive: true }).map(name => resolve("../../Tests Unparsed", String(name))).filter(name => /\.pdf$/i.test(name));
 const hashes = new Map<string, string>();
 function verifySource(record: any) {
-  const matches = files.filter(file => basename(file).toLowerCase() === record.file?.toLowerCase());
+  const matches = files.filter(file => basename(file).toLowerCase() === basename(record.file ?? "").toLowerCase());
   if (matches.length !== 1) throw new Error(`Ambiguous or missing source: ${record.file}`);
   const file = matches[0]!;
   if (!hashes.has(file)) hashes.set(file, createHash("sha256").update(readFileSync(file)).digest("hex"));
@@ -58,7 +62,11 @@ const rows = audit.rows.map((row: any) => {
     if (typeof before !== "string") return null;
     // Some imports recorded the source formatting as a duplicate trailing note.
     const note = before.match(/\n+Underlined (?:part|portion|sentence):\s*([\s\S]+)$/i);
-    if (note && decision.quotes.some((quote: string) => quote.trim() === note[1].trim())) before = before.slice(0, note.index).trimEnd();
+    if (note) {
+      const passage = before.slice(0, note.index).trimEnd();
+      const marked = restoreUnderlines(passage, decision.quotes.map((quote: string) => `<u>${quote}</u>`).join("\n"));
+      if (marked !== passage && !missingUnderline(row.prompt, marked)) before = passage;
+    }
     const after = restoreUnderlines(before, decision.quotes.map((quote: string) => `<u>${quote}</u>`).join("\n"));
     if (after === before || missingUnderline(row.prompt, after)) return null;
     if (after.replace(/<\/?u>/g, "") !== before.replace(/<\/?u>/g, "")) throw new Error(`Unexpected text edit: ${row.id}`);
@@ -66,6 +74,11 @@ const rows = audit.rows.map((row: any) => {
   }).filter(Boolean);
   if (new Set(proposals.map((p: any) => p.after)).size > 1) return { ...row, reviewDecisions: reviews, error: "Conflicting visual review proposals" };
   if (proposals.length) return { ...row, ...proposals[0], repaired: true, error: null };
+  const reconstruction = reconstructions.find((r: any) => r.id === row.id && r.status === "inferred" && /^high\b/i.test(r.confidence));
+  if (reconstruction && typeof row.before === "string" && typeof reconstruction.quote === "string") {
+    const after = restoreUnderlines(row.before, `<u>${reconstruction.quote}</u>`);
+    if (after !== row.before && !missingUnderline(row.prompt, after)) return { ...row, after, repaired: false, proposed: true, evidenceMethod: "terra_medium_reconstruction", confidence: reconstruction.confidence, requiresSourceReview: true, note: reconstruction.rationale, error: "Inferred repair awaiting explicit approval" };
+  }
   return { ...row, reviewDecisions: reviews, error: reviews.length ? reviews.map((d: any) => `${d.status}: ${d.note}`).join("; ") : "Pending Terra review" };
 });
 const repairs = [...new Map(rows.filter((r: any) => r.repaired).map((r: any) => [`${r.table}:${r.id}`, r])).values()] as any[];
@@ -73,8 +86,10 @@ for (const row of repairs) {
   if (rows.some((other: any) => other.table === row.table && other.id === row.id && other.repaired && other.after !== row.after)) throw new Error(`Conflicting shared passage: ${row.id}`);
 }
 const unresolved = rows.filter((r: any) => r.missing && !r.repaired);
-const summary = { affected: rows.filter((r: any) => r.missing).length, repairs: repairs.length, terraRepairs: repairs.filter(r => r.evidenceMethod?.startsWith("terra_")).length, unresolved: unresolved.length, activeQuestionsRepaired: rows.filter((r: any) => r.table === "passages" && r.status === "active" && r.repaired).length };
+const inferred = rows.filter((r: any) => r.proposed && r.requiresSourceReview);
+const summary = { affected: rows.filter((r: any) => r.missing).length, repairs: repairs.length, terraRepairs: repairs.filter(r => r.evidenceMethod?.startsWith("terra_")).length, inferredAwaitingApproval: inferred.length, unresolved: unresolved.length, activeQuestionsRepaired: rows.filter((r: any) => r.table === "passages" && r.status === "active" && r.repaired).length };
 writeFileSync(join(root, "combined-audit.json"), JSON.stringify({ projectRef: "ygqndcgpbtmewzkruyuq", summary, rows }, null, 2));
 writeFileSync(join(root, "verified-repairs.json"), JSON.stringify(repairs, null, 2));
+writeFileSync(join(root, "inferred-repairs-awaiting-approval.json"), JSON.stringify(inferred, null, 2));
 writeFileSync(join(root, "unresolved-after-terra.json"), JSON.stringify(unresolved, null, 2));
 console.log(JSON.stringify(summary, null, 2));
