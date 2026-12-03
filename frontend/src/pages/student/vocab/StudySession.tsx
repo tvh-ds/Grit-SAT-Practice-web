@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { fnJson, getToken } from "../../../lib/supabase";
 import type { VocabCardState, VocabRatingPreview, VocabStudyCard } from "../../../lib/types";
+import DictionaryCredit from "../../../components/DictionaryCredit";
 import { Button, EmptyState, Spinner } from "../../../components/ui";
 
 interface NextSchedule extends VocabCardState {
@@ -218,6 +219,7 @@ export default function StudySession() {
               <div className="flash-face flash-back-face">
                 <h3>{activeItem.card.word}</h3>
                 <p className="flash-def">{activeItem.card.definition}</p>
+                {activeItem.card.dictionary_source && <small className="muted"><DictionaryCredit source={activeItem.card.dictionary_source} /></small>}
                 {activeItem.card.example_sentence && <p className="muted">“{activeItem.card.example_sentence}”</p>}
                 <p className="muted" style={{ marginTop: 8 }}>How well did you recall it?</p>
               </div>

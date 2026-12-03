@@ -181,7 +181,7 @@ export default function VocabularyPage() {
               <Button variant="ghost" disabled={deck.card_count === 0} onClick={() => navigate(`/student/vocabulary/sprint?deck_id=${deck.id}`)}>
                 Sprint
               </Button>
-              {deck.assigned === false && (
+              {deck.assigned === false && !deck.is_practice_vocabulary && (
                 <Button variant="danger" disabled={deletingId !== null} aria-label={`Delete deck ${deck.name}`} onClick={() => void deleteDeck(deck)}>
                   {deletingId === deck.id ? "Deleting…" : "Delete"}
                 </Button>

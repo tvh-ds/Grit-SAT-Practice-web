@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { fnJson, getToken } from "../../../lib/supabase";
 import type { VocabCard, VocabDashboard, VocabDeck } from "../../../lib/types";
+import DictionaryCredit from "../../../components/DictionaryCredit";
 import { Button, EmptyState, Spinner } from "../../../components/ui";
 
 export default function SprintSession() {
@@ -165,6 +166,7 @@ export default function SprintSession() {
           <div className="flash-face flash-back-face">
             <h3>{card.word}</h3>
             <p className="flash-def">{card.definition}</p>
+            {card.dictionary_source && <small className="muted"><DictionaryCredit source={card.dictionary_source} /></small>}
             {card.example_sentence && <p className="muted">“{card.example_sentence}”</p>}
           </div>
         </div>

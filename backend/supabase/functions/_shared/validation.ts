@@ -417,6 +417,14 @@ export const cardUpdateSchema = z.object({
   tags: z.array(z.string().max(50)).max(20).optional(),
 });
 
+export const practiceVocabularyCardSchema = cardCreateSchema
+  .pick({ definition: true, part_of_speech: true })
+  .extend({
+    word: z.string().trim().max(64).regex(/^[\p{L}\p{M}]+(?:['’‘-][\p{L}\p{M}]+)*$/u),
+    definition: z.string().trim().min(1).max(2000),
+    dictionary_source: z.enum(["learners", "collegiate"]),
+  });
+
 export const importCardsSchema = z.object({
   deck_id: z.string().uuid(),
   text: z.string().min(1).max(200000),

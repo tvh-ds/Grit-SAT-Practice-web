@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { fnJson, getToken } from "../../../lib/supabase";
 const VocabImportModal = deferComponent(() => import("../../../components/VocabImportModal"));
 import type { VocabCard, VocabDeck } from "../../../lib/types";
+import DictionaryCredit from "../../../components/DictionaryCredit";
 import { Button, EmptyState, Modal, Spinner, Pill } from "../../../components/ui";
 import "../../../styles/vocab-navigation.css";
 
@@ -100,7 +101,7 @@ export default function DeckCards() {
       {filtered.length === 0 && (
         <EmptyState
           title="No cards"
-          body={deck.assigned ? "This assigned deck has no cards yet." : "Add cards one at a time or import a file with word and definition columns."}
+          body={deck.is_practice_vocabulary ? "Select a word during a practice test and choose Define, then Add." : deck.assigned ? "This assigned deck has no cards yet." : "Add cards one at a time or import a file with word and definition columns."}
         />
       )}
 
@@ -113,7 +114,8 @@ export default function DeckCards() {
               {c.tags.map((t) => <Pill key={t}>{t}</Pill>)}
             </div>
             <div className="vocab-def">
-              <span>{c.definition}</span>
+              <span className="vocab-card-definition">{c.definition}</span>
+              {c.dictionary_source && <small className="muted"><DictionaryCredit source={c.dictionary_source} /></small>}
               {c.example_sentence && <span className="muted">“{c.example_sentence}”</span>}
             </div>
             {!deck.assigned && (

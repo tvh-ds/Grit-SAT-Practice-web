@@ -635,6 +635,27 @@
   margin-top: 10px;
   font-size: 11px;
 }
+.practice-definition-save {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 12px;
+}
+.practice-definition-save .practice-define-button {
+  flex-shrink: 0;
+  background: #3154cf;
+  color: #fff;
+}
+.practice-definition-save .practice-define-button:hover { background: #2545b4; color: #fff; }
+.practice-definition-save .practice-define-button:disabled { opacity: .6; cursor: default; }
+.selection-annotation-toolbar[data-test-theme="dark"] .practice-definition-save .practice-define-button {
+  background: #a9bdff;
+  color: #152244;
+}
 
 @media (max-width: 620px) {
   .session-root .session-tools { gap: 12px; }
