@@ -101,7 +101,7 @@ export default function DeckCards() {
       {filtered.length === 0 && (
         <EmptyState
           title="No cards"
-          body={deck.is_practice_vocabulary ? "Select a word during a practice test and choose Define, then Add." : deck.assigned ? "This assigned deck has no cards yet." : "Add cards one at a time or import a file with word and definition columns."}
+          body={deck.is_practice_vocabulary ? "Turn on Tools during a practice test, select a word, then choose Define and Add." : deck.assigned ? "This assigned deck has no cards yet." : "Add cards one at a time or import a file with word and definition columns."}
         />
       )}
 
