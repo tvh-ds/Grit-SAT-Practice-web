@@ -2,7 +2,7 @@ import VisualCode from "../../components/VisualCode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { createPortal } from "react-dom";
-import { Bookmark, Flag, Highlighter, MoreVertical, PenLine, Trash2, Underline, MapPin } from "lucide-react";
+import { Bookmark, Flag, Highlighter, MoreVertical, PenLine, Trash2, Underline, MapPin, X } from "lucide-react";
 import { fnJson, getToken } from "../../lib/supabase";
 import type { Attempt, AttemptModule, SavedResponse, Test, TestModule, TestSection } from "../../lib/types";
 import { AnswerSaveQueue } from "../../lib/answerSaveQueue";
@@ -20,7 +20,19 @@ interface CurrentData {
 }
 
 type ModalKind = "grid" | "directions" | "reference" | "end" | "submitAll";
-type SelectionToolbarState = { target: string; start: number; end: number; left: number; top: number };
+type SelectionToolbarState = {
+  target: string;
+  range: { start: number; end: number } | null;
+  word: string | null;
+  rect: DOMRect;
+};
+type DefinitionResult =
+  | { status: "loading" | "missing" }
+  | { status: "error"; message: string }
+  | { status: "found"; dictionary: "learners" | "collegiate"; entries: { partOfSpeech: string; definitions: string[] }[] };
+
+const dictionaryWord = /^[\p{L}\p{M}]+(?:['’‘-][\p{L}\p{M}]+)*$/u;
+const dictionaryLogo = "https://dictionaryapi.com/images/info/branding-guidelines/MWLogo_LightBG_120x120_2x.png";
 
 const MATH_REFERENCE = [
   "Area of a circle: A = πr²",
@@ -65,6 +77,12 @@ export default function TestSessionPage() {
   const [typedDraft, setTypedDraft] = useState("");
   const [highlighterOn, setHighlighterOn] = useState(false);
   const [selectionToolbar, setSelectionToolbar] = useState<SelectionToolbarState | null>(null);
+  const [definition, setDefinition] = useState<{ selection: SelectionToolbarState; result: DefinitionResult } | null>(null);
+  const dictionaryOpen = definition !== null && definition.selection === selectionToolbar;
+
+  useEffect(() => {
+    if (dictionaryOpen) document.getElementById("practice-definition-close")?.focus({ preventScroll: true });
+  }, [dictionaryOpen]);
 
   const saveTimer = useRef<number | null>(null);
   const pendingTypedSave = useRef<{ qid: string; value: string } | null>(null);
@@ -210,6 +228,7 @@ export default function TestSessionPage() {
 
   useEffect(() => {
     setSelectionToolbar(null);
+    setDefinition(null);
   }, [current?.question_id]);
 
   async function flushPendingSave() {
@@ -244,23 +263,47 @@ export default function TestSessionPage() {
 
   function closeSelectionToolbar() {
     setSelectionToolbar(null);
+    setDefinition(null);
     window.getSelection()?.removeAllRanges();
+  }
+
+  async function defineSelection(selection: SelectionToolbarState) {
+    if (!attemptId || !selection.word) return;
+    const pending = { selection, result: { status: "loading" } } as const;
+    setDefinition(pending);
+    let result: DefinitionResult;
+    try {
+      result = await fnJson<DefinitionResult>("student-dictionary", {
+        method: "POST",
+        token: await getToken(),
+        body: { attempt_id: attemptId, word: selection.word },
+      });
+    } catch (err) {
+      result = {
+        status: "error",
+        message: err instanceof Error && err.message === "The dictionary lookup limit is reached for today."
+          ? err.message
+          : "Dictionary lookup is temporarily unavailable.",
+      };
+    }
+    setDefinition((active) => active === pending ? { selection, result } : active);
   }
 
   useEffect(() => {
     if (!selectionToolbar) return;
-    const dismissOnOutsidePress = (event: MouseEvent) => {
+    const dismissOnOutsidePress = (event: PointerEvent) => {
       const target = event.target;
       if (target instanceof Element && target.closest(".selection-annotation-toolbar")) return;
       setSelectionToolbar(null);
+      setDefinition(null);
     };
     const dismissOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") closeSelectionToolbar();
     };
-    document.addEventListener("mousedown", dismissOnOutsidePress);
+    document.addEventListener("pointerdown", dismissOnOutsidePress);
     document.addEventListener("keydown", dismissOnEscape);
     return () => {
-      document.removeEventListener("mousedown", dismissOnOutsidePress);
+      document.removeEventListener("pointerdown", dismissOnOutsidePress);
       document.removeEventListener("keydown", dismissOnEscape);
     };
   }, [selectionToolbar]);
@@ -285,14 +328,14 @@ export default function TestSessionPage() {
   }
 
   function applySelectionAnnotation(action: AnnotationAction) {
-    if (!current || !selectionToolbar) return;
+    if (!current || !selectionToolbar?.range) return;
     const response = responsesRef.current[current.question_id];
     const legacy = materializeLegacyHighlights(response?.highlights ?? [], annotationTargets(), response?.annotations ?? []);
     const updated = updateAnnotationsForRange(
       [...(response?.annotations ?? []), ...legacy.annotations],
       selectionToolbar.target,
       annotationSource(selectionToolbar.target),
-      { start: selectionToolbar.start, end: selectionToolbar.end },
+      selectionToolbar.range,
       action,
     );
     if (updated.length > 500) {
@@ -305,18 +348,19 @@ export default function TestSessionPage() {
   }
 
   function isSelectionUnderlined(): boolean {
-    if (!current || !selectionToolbar) return false;
+    if (!current || !selectionToolbar?.range) return false;
     return isRangeUnderlined(
       responsesRef.current[current.question_id]?.annotations ?? [],
       selectionToolbar.target,
       annotationSource(selectionToolbar.target),
-      { start: selectionToolbar.start, end: selectionToolbar.end },
+      selectionToolbar.range,
     );
   }
 
   /** Keep a text selection and place annotation actions beside it. */
   function handlePaneSelect() {
-    if (!highlighterOn || !current) return;
+    const practice = data?.test.kind === "practice";
+    if ((!highlighterOn && !practice) || !current) return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
@@ -328,6 +372,13 @@ export default function TestSessionPage() {
     const quote = sel.toString().trim();
     const target = startText.dataset.annotationScope;
     if (!target || quote.length < 1 || quote.length > 2000) return;
+    const word = quote.replace(/^[\p{P}]+|[\p{P}]+$/gu, "");
+    const selectedWord = practice && word.length <= 64 && dictionaryWord.test(word) ? word : null;
+    const rect = range.getBoundingClientRect();
+    if (!highlighterOn) {
+      if (selectedWord) setSelectionToolbar({ target, range: null, word: selectedWord, rect });
+      return;
+    }
     const prefixRange = document.createRange();
     prefixRange.selectNodeContents(startText);
     prefixRange.setEnd(range.startContainer, range.startOffset);
@@ -338,12 +389,28 @@ export default function TestSessionPage() {
       if (index + quote.length <= prefix.length) occurrence += 1;
     }
     const sourceRange = findSourceRange(annotationSource(target), quote, occurrence);
-    if (!sourceRange) return;
-    const rect = range.getBoundingClientRect();
-    const left = Math.max(8, Math.min(window.innerWidth - 292, rect.left + rect.width / 2 - 142));
-    const top = rect.top > 84 ? rect.top - 60 : rect.bottom + 10;
-    setSelectionToolbar({ target, ...sourceRange, left, top });
+    if (!sourceRange && !selectedWord) return;
+    setSelectionToolbar({ target, range: sourceRange, word: selectedWord, rect });
   }
+
+  useEffect(() => {
+    if ((!highlighterOn && data?.test.kind !== "practice") || !window.matchMedia("(any-pointer: coarse)").matches) return;
+    let timer: number | undefined;
+    const handleTouchSelection = () => {
+      window.clearTimeout(timer);
+      if (dictionaryOpen) return;
+      // Native touch selection can change after the finger is lifted.
+      timer = window.setTimeout(() => {
+        if (window.getSelection()?.isCollapsed) setSelectionToolbar(null);
+        else handlePaneSelect();
+      }, 120);
+    };
+    document.addEventListener("selectionchange", handleTouchSelection);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", handleTouchSelection);
+    };
+  }, [data?.test.kind, current, highlighterOn, dictionaryOpen]);
 
   // ---- navigation ----
   async function goTo(index: number): Promise<boolean> {
@@ -491,7 +558,7 @@ export default function TestSessionPage() {
 
   const timerClass = secondsLeft === null ? "" : secondsLeft < 60 ? "danger" : secondsLeft < 300 ? "warn" : "";
   return (
-    <div className={`session-root${highlighterOn ? " highlight-mode" : ""}`} data-test-theme={testTheme}>
+    <div className={`session-root${highlighterOn ? " highlight-mode" : ""}${data.test.kind === "practice" ? " practice-dictionary" : ""}`} data-test-theme={testTheme}>
       {saveError && (
         <div className="login-error" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <span>{saveError}</span>
@@ -554,7 +621,9 @@ export default function TestSessionPage() {
           className={`session-question-pane${hasPassage ? " has-passage" : " no-passage"}`}
           ref={paneRef}
           onMouseUp={() => handlePaneSelect()}
-          onTouchEnd={() => handlePaneSelect()}
+          onKeyUp={(event) => {
+            if (event.shiftKey || event.key === "Shift") handlePaneSelect();
+          }}
         >
           {hasPassage && (
             <div className="session-panel left">
@@ -632,8 +701,12 @@ export default function TestSessionPage() {
                         className={`choice ${resp?.selected_choice_id === c.id ? "selected" : ""} ${eliminated ? "eliminated" : ""}`}
                         type="button"
                         disabled={navigationPending || submitting}
-                        onClick={() => {
+                        onClick={(event) => {
                           if (highlighterOn) return;
+                          if (data.test.kind === "practice" && event.detail > 0) {
+                            const selected = window.getSelection();
+                            if (selected?.anchorNode && !selected.isCollapsed && event.currentTarget.contains(selected.anchorNode)) return;
+                          }
                           void saveResponse(current.question_id, { selected_choice_id: c.id, eliminated_choice_ids: resp?.eliminated_choice_ids?.filter((id) => id !== c.id) ?? [] });
                         }}
                       >
@@ -840,16 +913,28 @@ export default function TestSessionPage() {
           </div>
         </Modal>
       )}
-      {selectionToolbar && createPortal(
+      {selectionToolbar && createPortal(dictionaryOpen && definition && selectionToolbar.word ? (
+        <PracticeDefinition
+          word={selectionToolbar.word}
+          rect={selectionToolbar.rect}
+          result={definition.result}
+          theme={testTheme}
+          onClose={closeSelectionToolbar}
+        />
+      ) : (
         <div
           className="selection-annotation-toolbar"
           data-test-theme={testTheme}
-          style={{ left: selectionToolbar.left, top: selectionToolbar.top }}
+          style={{
+            left: popupLeft(selectionToolbar.rect, selectionToolbar.range ? (selectionToolbar.word ? 280 : 212) : 88),
+            top: selectionToolbar.rect.top > 63 ? selectionToolbar.rect.top - 55 : selectionToolbar.rect.bottom + 8,
+          }}
           role="toolbar"
-          aria-label="Text annotation tools"
+          aria-label="Text selection tools"
           onMouseDown={(event) => event.preventDefault()}
         >
           <div className="annotation-toolbar-actions">
+            {selectionToolbar.range && <>
             <button type="button" className="annotation-color yellow" aria-label="Highlight yellow" title="Yellow highlight" onClick={() => applySelectionAnnotation({ kind: "color", color: "yellow" })} />
             <button type="button" className="annotation-color blue" aria-label="Highlight blue" title="Blue highlight" onClick={() => applySelectionAnnotation({ kind: "color", color: "blue" })} />
             <button type="button" className="annotation-color pink" aria-label="Highlight pink" title="Pink highlight" onClick={() => applySelectionAnnotation({ kind: "color", color: "pink" })} />
@@ -862,11 +947,77 @@ export default function TestSessionPage() {
               onClick={() => applySelectionAnnotation({ kind: "underline" })}
             ><Underline size={20} /></button>
             <button type="button" className="annotation-tool-button" aria-label="Erase highlights from selection" title="Erase" onClick={() => applySelectionAnnotation({ kind: "erase" })}><Trash2 size={18} /></button>
+            </>}
+            {selectionToolbar.word && (
+              <>
+                {selectionToolbar.range && <span className="annotation-toolbar-divider" />}
+                <button type="button" className="annotation-tool-button practice-define-button" onClick={() => void defineSelection(selectionToolbar)}>
+                  Define
+                </button>
+              </>
+            )}
           </div>
-        </div>,
-        document.body,
-      )}
+        </div>
+      ), document.body)}
     </div>
+  );
+}
+
+function popupLeft(rect: DOMRect, width: number) {
+  const availableWidth = Math.min(width, window.innerWidth - 16);
+  return Math.max(8, Math.min(window.innerWidth - availableWidth - 8, rect.left + rect.width / 2 - availableWidth / 2));
+}
+
+function PracticeDefinition({ word, rect, result, theme, onClose }: {
+  word: string;
+  rect: DOMRect;
+  result: DefinitionResult;
+  theme: TestTheme;
+  onClose: () => void;
+}) {
+  const above = rect.top - 16;
+  const below = window.innerHeight - rect.bottom - 16;
+  const placeAbove = below < 220 && above > below;
+  return (
+    <aside
+      className="selection-annotation-toolbar practice-definition"
+      data-test-theme={theme}
+      style={{
+        left: popupLeft(rect, 320),
+        top: placeAbove ? undefined : rect.bottom + 8,
+        bottom: placeAbove ? window.innerHeight - rect.top + 8 : undefined,
+        maxHeight: Math.max(64, placeAbove ? above : below),
+      }}
+      aria-labelledby="practice-definition-word"
+    >
+      <div className="practice-definition-header">
+        <strong id="practice-definition-word">{word}</strong>
+        <button id="practice-definition-close" type="button" className="annotation-tool-button" aria-label="Close definition" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      <div className="practice-definition-content" aria-live="polite" aria-busy={result.status === "loading"}>
+        {result.status === "loading" && <p>Looking up definition…</p>}
+        {result.status === "missing" && <p>No definition found for this word.</p>}
+        {result.status === "error" && <p>{result.message}</p>}
+        {result.status === "found" && (
+          <>
+            {result.entries.map((entry, index) => (
+              <div className="practice-definition-entry" key={index}>
+                {entry.partOfSpeech && <em>{entry.partOfSpeech}</em>}
+                <ul>
+                  {entry.definitions.map((text, senseIndex) => <li key={senseIndex}>{text}</li>)}
+                </ul>
+              </div>
+            ))}
+            <footer className="practice-definition-source">
+              <img src={dictionaryLogo} width={50} height={50} alt="" referrerPolicy="no-referrer" />
+              <span>Merriam-Webster’s {result.dictionary === "learners" ? "Learner’s" : <>Collegiate<sup>®</sup></>} Dictionary</span>
+            </footer>
+          </>
+        )}
+      </div>
+    </aside>
   );
 }
 

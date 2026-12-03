@@ -598,6 +598,44 @@
 .selection-annotation-toolbar[data-test-theme="dark"] .annotation-tool-button.is-active { background: #263656; color: #9dbbff; }
 .selection-annotation-toolbar[data-test-theme="dark"] .annotation-toolbar-divider { background: #3a4357; }
 
+.practice-dictionary .choice-text { user-select: text; }
+.annotation-tool-button.practice-define-button {
+  width: auto;
+  min-width: 62px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font: 600 13px var(--font-sans);
+}
+.selection-annotation-toolbar.practice-definition {
+  width: min(320px, calc(100vw - 16px));
+  min-width: 0;
+  padding: 0;
+  transform: none;
+  font: 14px/1.45 var(--font-sans);
+}
+.practice-definition-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding: 6px 8px 6px 14px;
+}
+.practice-definition-header strong { font-size: 16px; overflow-wrap: anywhere; }
+.practice-definition-header button { flex-shrink: 0; }
+.practice-definition-content { padding: 10px 14px; overflow: auto; overscroll-behavior: contain; }
+.practice-definition-content p { margin: 0; }
+.practice-definition-entry + .practice-definition-entry { margin-top: 8px; }
+.practice-definition-entry ul { padding-left: 18px; margin: 3px 0 0; }
+.practice-definition-entry li + li { margin-top: 4px; }
+.practice-definition-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 11px;
+}
+
 @media (max-width: 620px) {
   .session-root .session-tools { gap: 12px; }
   .session-annotation-toggle { font-size: 10px; }
