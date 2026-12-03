@@ -609,6 +609,7 @@ export interface ImportListItem {
 
 export interface VocabDeck {
   id: string;
+  is_practice_vocabulary?: boolean;
   name: string;
   description: string | null;
   color: string;
@@ -619,11 +620,14 @@ export interface VocabDeck {
   assigned?: boolean;
 }
 
+export type DictionarySource = "learners" | "collegiate";
+
 export interface VocabCard {
   id: string;
   deck_id: string;
   word: string;
   definition: string;
+  dictionary_source?: DictionarySource | null;
   example_sentence: string | null;
   part_of_speech: string | null;
   tags: string[];

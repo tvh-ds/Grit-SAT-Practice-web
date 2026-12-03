@@ -4,12 +4,13 @@ import { useNavigate, useParams } from "react-router-dom";
 import { createPortal } from "react-dom";
 import { Bookmark, Flag, Highlighter, MoreVertical, PenLine, Trash2, Underline, MapPin, X } from "lucide-react";
 import { fnJson, getToken } from "../../lib/supabase";
-import type { Attempt, AttemptModule, SavedResponse, Test, TestModule, TestSection } from "../../lib/types";
+import type { Attempt, AttemptModule, DictionarySource, SavedResponse, Test, TestModule, TestSection } from "../../lib/types";
 import { AnswerSaveQueue } from "../../lib/answerSaveQueue";
 import { findSourceRange, isRangeUnderlined, materializeLegacyHighlights, updateAnnotationsForRange, type AnnotationAction } from "../../lib/textAnnotations";
 import { getTestTheme, type TestTheme } from "../../lib/testTheme";
 import { Button, Modal, Spinner, fmtSeconds } from "../../components/ui";
 import HighlightableText from "../../components/HighlightableText";
+import DictionaryCredit from "../../components/DictionaryCredit";
 import "../../styles/test-session.css";
 
 interface CurrentData {
@@ -29,7 +30,7 @@ type SelectionToolbarState = {
 type DefinitionResult =
   | { status: "loading" | "missing" }
   | { status: "error"; message: string }
-  | { status: "found"; dictionary: "learners" | "collegiate"; entries: { partOfSpeech: string; definitions: string[] }[] };
+  | { status: "found"; dictionary: DictionarySource; entries: { partOfSpeech: string; definitions: string[] }[] };
 
 const dictionaryWord = /^[\p{L}\p{M}]+(?:['’‘-][\p{L}\p{M}]+)*$/u;
 const dictionaryLogo = "https://dictionaryapi.com/images/info/branding-guidelines/MWLogo_LightBG_120x120_2x.png";
@@ -975,9 +976,42 @@ function PracticeDefinition({ word, rect, result, theme, onClose }: {
   theme: TestTheme;
   onClose: () => void;
 }) {
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "duplicate" | "failed">("idle");
+  const savePending = useRef(false);
   const above = rect.top - 16;
   const below = window.innerHeight - rect.bottom - 16;
   const placeAbove = below < 220 && above > below;
+
+  async function addToVocabulary() {
+    if (result.status !== "found" || savePending.current || saveState === "saved" || saveState === "duplicate") return;
+    const definitions = result.entries.flatMap((entry) => entry.definitions);
+    const formatted = definitions.length === 1
+      ? definitions[0]
+      : definitions.map((meaning, index) => `${index + 1}. ${meaning}`).join("\n");
+    const partOfSpeech = result.entries[0]?.partOfSpeech;
+    const sharedPartOfSpeech = result.entries.every((entry) => entry.partOfSpeech === partOfSpeech);
+
+    savePending.current = true;
+    setSaveState("saving");
+    try {
+      const { saved } = await fnJson<{ saved: boolean }>("student-vocab/cards/practice", {
+        method: "POST",
+        token: await getToken(),
+        body: {
+          word,
+          definition: formatted.length <= 2000 ? formatted : definitions[0],
+          part_of_speech: sharedPartOfSpeech && partOfSpeech ? partOfSpeech : null,
+          dictionary_source: result.dictionary,
+        },
+      });
+      setSaveState(saved ? "saved" : "duplicate");
+    } catch {
+      setSaveState("failed");
+    } finally {
+      savePending.current = false;
+    }
+  }
+
   return (
     <aside
       className="selection-annotation-toolbar practice-definition"
@@ -1012,11 +1046,29 @@ function PracticeDefinition({ word, rect, result, theme, onClose }: {
             ))}
             <footer className="practice-definition-source">
               <img src={dictionaryLogo} width={50} height={50} alt="" referrerPolicy="no-referrer" />
-              <span>Merriam-Webster’s {result.dictionary === "learners" ? "Learner’s" : <>Collegiate<sup>®</sup></>} Dictionary</span>
+              <DictionaryCredit source={result.dictionary} />
             </footer>
           </>
         )}
       </div>
+      {result.status === "found" && (
+        <div className="practice-definition-save">
+          <span aria-live="polite">
+            {saveState === "saved" && "Added to Practice Vocabulary"}
+            {saveState === "duplicate" && "Already in Practice Vocabulary"}
+            {saveState === "failed" && "Couldn’t add the word. Try again."}
+          </span>
+          <button
+            type="button"
+            className="annotation-tool-button practice-define-button"
+            disabled={saveState === "saving" || saveState === "saved" || saveState === "duplicate"}
+            aria-label="Add to Practice Vocabulary"
+            onClick={() => void addToVocabulary()}
+          >
+            {saveState === "saving" ? "Adding…" : saveState === "saved" || saveState === "duplicate" ? "Added" : "Add"}
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

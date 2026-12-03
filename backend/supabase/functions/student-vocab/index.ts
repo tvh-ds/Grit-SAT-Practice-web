@@ -19,10 +19,13 @@ import {
   cardCreateSchema,
   cardUpdateSchema,
   importCardsSchema,
+  practiceVocabularyCardSchema,
   vocabReviewSchema,
 } from "../_shared/validation.ts";
 
-interface DeckRow { id: string; name: string; description: string | null; color: string; student_id: string | null; status: string }
+const CARD_FIELDS = "id, deck_id, word, definition, example_sentence, part_of_speech, tags, dictionary_source";
+
+interface DeckRow { id: string; name: string; description: string | null; color: string; student_id: string | null; status: string; is_practice_vocabulary: boolean }
 interface CardRow {
   id: string;
   deck_id: string;
@@ -31,6 +34,7 @@ interface CardRow {
   example_sentence: string | null;
   part_of_speech: string | null;
   tags: string[];
+  dictionary_source: "learners" | "collegiate" | null;
 }
 interface StateRow {
   card_id: string;
@@ -55,7 +59,7 @@ async function fetchDeck(
 ): Promise<DeckRow> {
   const { data, error: err } = await svc
     .from("vocab_decks")
-    .select("id, name, description, color, student_id, status")
+    .select("id, name, description, color, student_id, status, is_practice_vocabulary")
     .eq("id", deckId)
     .maybeSingle();
   if (err) throw new HttpError(500, err.message);
@@ -158,9 +162,11 @@ Deno.serve(async (req) => {
         const deckIds = [...ownIds, ...assignedIds];
         const { data: deckRows, error: d2Err } = await svc
           .from("vocab_decks")
-          .select("id, name, description, color, created_at, student_id")
+          .select("id, name, description, color, created_at, student_id, is_practice_vocabulary")
           .in("id", deckIds)
-          .eq("status", "active");
+          .eq("status", "active")
+          .order("is_practice_vocabulary", { ascending: false })
+          .order("created_at", { ascending: true });
         if (d2Err) return error(d2Err.message, 500);
         decksOut = (deckRows ?? []).map((d) => ({ ...(d as Record<string, unknown>), assigned: ownIds.has((d as { id: string }).id) ? false : true }));
       }
@@ -254,7 +260,10 @@ Deno.serve(async (req) => {
 
     if (req.method === "PATCH" && seg.length === 3 && seg[1] === "decks") {
       const body = deckUpdateSchema.parse(await req.json());
-      await getOwnDeck(svc, ctx.user.id, seg[2]);
+      const deck = await getOwnDeck(svc, ctx.user.id, seg[2]);
+      if (deck.is_practice_vocabulary && body.name && body.name !== deck.name) {
+        return error("Practice Vocabulary cannot be renamed.", 403);
+      }
       const { data, error: err } = await svc
         .from("vocab_decks")
         .update(body)
@@ -266,7 +275,8 @@ Deno.serve(async (req) => {
     }
 
     if (req.method === "DELETE" && seg.length === 3 && seg[1] === "decks") {
-      await getOwnDeck(svc, ctx.user.id, seg[2]);
+      const deck = await getOwnDeck(svc, ctx.user.id, seg[2]);
+      if (deck.is_practice_vocabulary) return error("Practice Vocabulary cannot be deleted.", 403);
       const { error: err } = await svc.from("vocab_decks")
         .delete()
         .eq("id", seg[2])
@@ -284,7 +294,7 @@ Deno.serve(async (req) => {
       await getReadableDeck(svc, ctx.user.id, seg[2]);
       const q = url.searchParams.get("q")?.trim().toLowerCase() ?? "";
       const tag = url.searchParams.get("tag")?.trim() ?? "";
-      let query = svc.from("vocab_cards").select("id, deck_id, word, definition, example_sentence, part_of_speech, tags").eq("deck_id", seg[2]).order("word", { ascending: true });
+      let query = svc.from("vocab_cards").select(CARD_FIELDS).eq("deck_id", seg[2]).order("word", { ascending: true });
       if (tag) query = query.contains("tags", [tag]);
       const { data, error: err } = await query;
       if (err) return error(err.message, 500);
@@ -299,10 +309,29 @@ Deno.serve(async (req) => {
       const { data, error: err } = await svc
         .from("vocab_cards")
         .insert(body)
-        .select("id, deck_id, word, definition, example_sentence, part_of_speech, tags")
+        .select(CARD_FIELDS)
         .single();
       if (err) return error(err.message, 500);
       return json({ card: data }, 201);
+    }
+
+    if (req.method === "POST" && seg.length === 3 && seg[1] === "cards" && seg[2] === "practice") {
+      const body = practiceVocabularyCardSchema.parse(await req.json());
+      const { data: deck, error: deckError } = await svc
+        .from("vocab_decks")
+        .select("id")
+        .eq("student_id", ctx.user.id)
+        .eq("is_practice_vocabulary", true)
+        .maybeSingle();
+      if (deckError || !deck) return error("Could not open your Practice Vocabulary deck.", 503);
+
+      const word = body.word.normalize("NFC").replace(/[’‘]/g, "'").toLowerCase();
+      const { error: saveError } = await svc.from("vocab_cards").insert({ ...body, word, deck_id: deck.id });
+      if (saveError?.code === "23505" && saveError.message.includes("vocab_cards_word_deck_unique")) {
+        return json({ saved: false });
+      }
+      if (saveError) return error("Could not add this word. Try again.", 500);
+      return json({ saved: true }, 201);
     }
 
     if (req.method === "POST" && seg.length === 3 && seg[1] === "cards" && seg[2] === "import") {
@@ -336,15 +365,17 @@ Deno.serve(async (req) => {
 
     if (req.method === "PATCH" && seg.length === 3 && seg[1] === "cards") {
       const body = cardUpdateSchema.parse(await req.json());
-      const { data: card, error: cErr } = await svc.from("vocab_cards").select("deck_id").eq("id", seg[2]).maybeSingle();
+      const { data: card, error: cErr } = await svc.from("vocab_cards").select("deck_id, word, definition").eq("id", seg[2]).maybeSingle();
       if (cErr) return error(cErr.message, 500);
       if (!card) return error("Card not found", 404);
       await getOwnDeck(svc, ctx.user.id, card.deck_id);
+      const contentChanged = (body.definition !== undefined && body.definition !== card.definition)
+        || (body.word !== undefined && body.word !== card.word);
       const { data, error: err } = await svc
         .from("vocab_cards")
-        .update(body)
+        .update(contentChanged ? { ...body, dictionary_source: null } : body)
         .eq("id", seg[2])
-        .select("id, deck_id, word, definition, example_sentence, part_of_speech, tags")
+        .select(CARD_FIELDS)
         .single();
       if (err) return error(err.message, 500);
       return json({ card: data });
@@ -368,7 +399,7 @@ Deno.serve(async (req) => {
       for (let offset = 0; ; offset += pageSize) {
         const { data, error: cErr } = await svc
           .from("vocab_cards")
-          .select("id, deck_id, word, definition, example_sentence, part_of_speech, tags")
+          .select(CARD_FIELDS)
           .in("deck_id", ids.length > 0 ? ids : [""])
           .order("id")
           .range(offset, offset + pageSize - 1);
@@ -450,7 +481,7 @@ Deno.serve(async (req) => {
       const ids = await deckIdList(svc, ctx.user.id, url.searchParams.get("deck_id"));
       const { data, error: err } = await svc
         .from("vocab_cards")
-        .select("id, deck_id, word, definition, example_sentence, part_of_speech, tags")
+        .select(CARD_FIELDS)
         .in("deck_id", ids.length > 0 ? ids : [""])
         .limit(250);
       if (err) return error(err.message, 500);
