@@ -598,7 +598,6 @@
 .selection-annotation-toolbar[data-test-theme="dark"] .annotation-tool-button.is-active { background: #263656; color: #9dbbff; }
 .selection-annotation-toolbar[data-test-theme="dark"] .annotation-toolbar-divider { background: #3a4357; }
 
-.practice-dictionary .choice-text { user-select: text; }
 .annotation-tool-button.practice-define-button {
   width: auto;
   min-width: 62px;

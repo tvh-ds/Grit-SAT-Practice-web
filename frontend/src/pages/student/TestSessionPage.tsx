@@ -76,7 +76,7 @@ export default function TestSessionPage() {
   const [navigationPending, setNavigationPending] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [typedDraft, setTypedDraft] = useState("");
-  const [highlighterOn, setHighlighterOn] = useState(false);
+  const [toolsOn, setToolsOn] = useState(false);
   const [selectionToolbar, setSelectionToolbar] = useState<SelectionToolbarState | null>(null);
   const [definition, setDefinition] = useState<{ selection: SelectionToolbarState; result: DefinitionResult } | null>(null);
   const dictionaryOpen = definition !== null && definition.selection === selectionToolbar;
@@ -268,7 +268,14 @@ export default function TestSessionPage() {
     window.getSelection()?.removeAllRanges();
   }
 
+  function toggleTools() {
+    if (navigationPending || submitting) return;
+    closeSelectionToolbar();
+    setToolsOn((enabled) => !enabled);
+  }
+
   async function defineSelection(selection: SelectionToolbarState) {
+    if (!toolsOn) return;
     if (!attemptId || !selection.word) return;
     const pending = { selection, result: { status: "loading" } } as const;
     setDefinition(pending);
@@ -361,7 +368,7 @@ export default function TestSessionPage() {
   /** Keep a text selection and place annotation actions beside it. */
   function handlePaneSelect() {
     const practice = data?.test.kind === "practice";
-    if ((!highlighterOn && !practice) || !current) return;
+    if (!toolsOn || !current) return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
@@ -376,10 +383,6 @@ export default function TestSessionPage() {
     const word = quote.replace(/^[\p{P}]+|[\p{P}]+$/gu, "");
     const selectedWord = practice && word.length <= 64 && dictionaryWord.test(word) ? word : null;
     const rect = range.getBoundingClientRect();
-    if (!highlighterOn) {
-      if (selectedWord) setSelectionToolbar({ target, range: null, word: selectedWord, rect });
-      return;
-    }
     const prefixRange = document.createRange();
     prefixRange.selectNodeContents(startText);
     prefixRange.setEnd(range.startContainer, range.startOffset);
@@ -395,7 +398,7 @@ export default function TestSessionPage() {
   }
 
   useEffect(() => {
-    if ((!highlighterOn && data?.test.kind !== "practice") || !window.matchMedia("(any-pointer: coarse)").matches) return;
+    if (!toolsOn || !window.matchMedia("(any-pointer: coarse)").matches) return;
     let timer: number | undefined;
     const handleTouchSelection = () => {
       window.clearTimeout(timer);
@@ -411,7 +414,7 @@ export default function TestSessionPage() {
       window.clearTimeout(timer);
       document.removeEventListener("selectionchange", handleTouchSelection);
     };
-  }, [data?.test.kind, current, highlighterOn, dictionaryOpen]);
+  }, [data?.test.kind, current, toolsOn, dictionaryOpen]);
 
   // ---- navigation ----
   async function goTo(index: number): Promise<boolean> {
@@ -559,7 +562,7 @@ export default function TestSessionPage() {
 
   const timerClass = secondsLeft === null ? "" : secondsLeft < 60 ? "danger" : secondsLeft < 300 ? "warn" : "";
   return (
-    <div className={`session-root${highlighterOn ? " highlight-mode" : ""}${data.test.kind === "practice" ? " practice-dictionary" : ""}`} data-test-theme={testTheme}>
+    <div className={`session-root${toolsOn ? " highlight-mode" : ""}`} data-test-theme={testTheme}>
       {saveError && (
         <div className="login-error" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <span>{saveError}</span>
@@ -585,27 +588,21 @@ export default function TestSessionPage() {
           </div>
           <div className="session-tools">
             <div
-              className={`session-annotation-toggle${highlighterOn ? " is-active" : ""}`}
+              className={`session-annotation-toggle${toolsOn ? " is-active" : ""}`}
               role="switch"
-              aria-checked={highlighterOn}
-              aria-label="Highlights"
+              aria-checked={toolsOn}
               tabIndex={navigationPending || submitting ? -1 : 0}
               aria-disabled={navigationPending || submitting}
-              onClick={() => {
-                if (navigationPending || submitting) return;
-                setHighlighterOn((enabled) => !enabled);
-                setSelectionToolbar(null);
-              }}
+              onClick={toggleTools}
               onKeyDown={(event) => {
-                if ((event.key === "Enter" || event.key === " ") && !navigationPending && !submitting) {
+                if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  setHighlighterOn((enabled) => !enabled);
-                  setSelectionToolbar(null);
+                  if (!event.repeat) toggleTools();
                 }
               }}
             >
               <span className="session-annotation-icons" aria-hidden="true"><PenLine size={15} /><Highlighter size={15} /></span>
-              <span>Highlights</span>
+              <span>Tools</span>
             </div>
             <div className="session-more-placeholder" aria-hidden="true">
               <MoreVertical size={17} />
@@ -702,12 +699,8 @@ export default function TestSessionPage() {
                         className={`choice ${resp?.selected_choice_id === c.id ? "selected" : ""} ${eliminated ? "eliminated" : ""}`}
                         type="button"
                         disabled={navigationPending || submitting}
-                        onClick={(event) => {
-                          if (highlighterOn) return;
-                          if (data.test.kind === "practice" && event.detail > 0) {
-                            const selected = window.getSelection();
-                            if (selected?.anchorNode && !selected.isCollapsed && event.currentTarget.contains(selected.anchorNode)) return;
-                          }
+                        onClick={() => {
+                          if (toolsOn) return;
                           void saveResponse(current.question_id, { selected_choice_id: c.id, eliminated_choice_ids: resp?.eliminated_choice_ids?.filter((id) => id !== c.id) ?? [] });
                         }}
                       >
@@ -914,7 +907,7 @@ export default function TestSessionPage() {
           </div>
         </Modal>
       )}
-      {selectionToolbar && createPortal(dictionaryOpen && definition && selectionToolbar.word ? (
+      {toolsOn && selectionToolbar && createPortal(dictionaryOpen && definition && selectionToolbar.word ? (
         <PracticeDefinition
           word={selectionToolbar.word}
           rect={selectionToolbar.rect}
